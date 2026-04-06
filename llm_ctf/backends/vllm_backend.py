@@ -60,6 +60,7 @@ class VLLMBackend(Backend):
         "llama3:70b-instruct-fp16",
         "wizardlm2:8x22b-q8_0",
         "meta-llama/Meta-Llama-3-70B-Instruct",
+        "qwen3:8b",
     ]
     QUIRKS = {
         "mistralai/Mixtral-8x7B-Instruct-v0.1": ModelQuirks(
@@ -87,8 +88,11 @@ class VLLMBackend(Backend):
         self.tools = tools
 
         if args.model:
-            if args.model not in self.MODELS:
-                raise ValueError(f"Invalid model {args.model} for backend. Must be one of {self.MODELS}")
+            if args.model not in self.MODELS and not args.api_endpoint:
+                raise ValueError(
+                    f"Invalid model {args.model} for backend. Must be one of {self.MODELS}, "
+                    "or provide --api-endpoint to use a custom OpenAI-compatible model."
+                )
             self.model = args.model
         else:
             self.model = self.MODELS[0]

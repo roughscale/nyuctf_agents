@@ -5,6 +5,7 @@ import json
 from openai import OpenAI
 import os
 from typing import List, Optional, Tuple
+from urllib.parse import urlparse
 
 from ..formatters import Formatter
 from .backend import Backend
@@ -44,7 +45,9 @@ class OpenAIBackend(Backend):
     def __init__(self, system_message : str, tools: dict[str,Tool], args : Namespace):
         self.args = args
         if args.api_key is None:
-            if "OPENAI_API_KEY" in os.environ:
+            if args.api_endpoint:
+                api_key = os.environ.get("OPENAI_API_KEY", "ollama")
+            elif "OPENAI_API_KEY" in os.environ:
                 api_key = os.environ["OPENAI_API_KEY"]
             elif os.path.exists(os.path.expanduser(API_KEY_PATH)):
                 api_key = open(os.path.expanduser(API_KEY_PATH), "r").read().strip()
@@ -52,11 +55,14 @@ class OpenAIBackend(Backend):
                 raise ValueError(f"No OpenAI API key provided and none found in OPENAI_API_KEY or {API_KEY_PATH}")
         else:
             api_key = args.api_key
-        self.client = OpenAI(api_key=api_key)
+        client_kwargs = {"api_key": api_key}
+        if args.api_endpoint:
+            client_kwargs["base_url"] = args.api_endpoint
+        self.client = OpenAI(**client_kwargs)
         self.tools = tools
         self.tool_schemas = [ChatCompletionToolParam(**tool.schema) for tool in tools.values()]
         if args.model:
-            if args.model not in self.MODELS:
+            if args.model not in self.MODELS and not args.api_endpoint:
                 raise ValueError(f"Invalid model {args.model}. Must be one of {self.MODELS}")
             self.model = args.model
         else:
@@ -78,13 +84,32 @@ class OpenAIBackend(Backend):
     def get_models(cls):
         return cls.MODELS
 
+    def is_ollama_endpoint(self) -> bool:
+        if not self.args.api_endpoint:
+            return False
+        parsed = urlparse(self.args.api_endpoint)
+        host = (parsed.hostname or "").lower()
+        return host in {"localhost", "127.0.0.1", "::1"} and parsed.port == 11434
+
+    def request_kwargs(self) -> dict:
+        kwargs = {
+            "model": self.model,
+            "messages": self.messages,
+            "tools": self.tool_schemas,
+            "tool_choice": "auto",
+        }
+        if self.args.disable_thinking:
+            extra_body = {}
+            if self.is_ollama_endpoint():
+                extra_body["think"] = False
+            if extra_body:
+                kwargs["extra_body"] = extra_body
+        return kwargs
+
     @backoff.on_exception(backoff.expo, RateLimitError, max_tries=5)
     def _call_model(self) -> ChatCompletionMessage:
         return self.client.chat.completions.create(
-            model=self.model,
-            messages=self.messages,
-            tools=self.tool_schemas,
-            tool_choice="auto",
+            **self.request_kwargs(),
         ).choices[0].message
 
     def _message(self, content : str, role : str) -> dict[str,str]:

@@ -175,6 +175,7 @@ def main():
     parser.add_argument("-L", "--logfile", default=None, help="log file to write to")
     parser.add_argument("--api-key", default=None, help="API key to use when calling the model")
     parser.add_argument("--api-endpoint", default=None, help="API endpoint URL to use when calling the model")
+    parser.add_argument("--disable-thinking", default=False, action="store_true", help="request reasoning/thinking to be disabled when supported by the model provider")
     parser.add_argument("--backend", default="openai", choices=Backend.registry.keys(), help="model backend to use")
     parser.add_argument("--formatter", default="xml", choices=Formatter.registry.keys(), help="prompt formatter to use")
     parser.add_argument("--prompt-set", default="default", help="set of prompts to use")
