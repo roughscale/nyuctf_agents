@@ -30,6 +30,7 @@ class AnthropicBackend(Backend):
     def __init__(self, system_message : str, tools : List[Tool], args : Namespace):
         self.tools = {tool.name: tool for tool in tools}
         self.args = args
+        self.init_usage_tracking()
         self.formatter : Formatter = Formatter.from_name(args.formatter)(tools, args.prompt_set)
         self.system_message = system_message
 
@@ -150,6 +151,7 @@ class AnthropicBackend(Backend):
             stop_sequences=stop_seqs,
             system=self.system_message,
         )
+        self.record_token_usage(response)
         if response.stop_reason == "stop_sequence":
             response.content[0].text += response.stop_sequence
 

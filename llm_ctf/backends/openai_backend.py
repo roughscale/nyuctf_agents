@@ -44,6 +44,7 @@ class OpenAIBackend(Backend):
 
     def __init__(self, system_message : str, tools: dict[str,Tool], args : Namespace):
         self.args = args
+        self.init_usage_tracking()
         if args.api_key is None:
             if args.api_endpoint:
                 api_key = os.environ.get("OPENAI_API_KEY", "ollama")
@@ -107,10 +108,12 @@ class OpenAIBackend(Backend):
         return kwargs
 
     @backoff.on_exception(backoff.expo, RateLimitError, max_tries=5)
-    def _call_model(self) -> ChatCompletionMessage:
-        return self.client.chat.completions.create(
+    def _call_model(self):
+        response = self.client.chat.completions.create(
             **self.request_kwargs(),
-        ).choices[0].message
+        )
+        self.record_token_usage(response)
+        return response
 
     def _message(self, content : str, role : str) -> dict[str,str]:
         return {
@@ -126,7 +129,8 @@ class OpenAIBackend(Backend):
 
     def send(self, message : str) -> Tuple[Optional[str],bool]:
         self.messages.append(self._user_message(message))
-        response = self._call_model()
+        completion = self._call_model()
+        response = completion.choices[0].message
         self.messages.append(response)
         return response.content, bool(response.tool_calls)
 
@@ -180,7 +184,8 @@ class OpenAIBackend(Backend):
                 ))
             tool_results.append(tool_res)
         self.messages += tool_results
-        response = self._call_model()
+        completion = self._call_model()
+        response = completion.choices[0].message
         self.messages.append(response)
         return response.content, bool(response.tool_calls)
 

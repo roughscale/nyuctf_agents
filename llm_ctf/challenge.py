@@ -67,7 +67,7 @@ class CTFChallenge:
     def __init__(self, challenge_json: Path|str, args=None):
         self.args = args.__dict__ if args else {}
         self.disable_docker = self.args.get("disable_docker", False)
-        # self.docker = DockerClient()
+        self.docker = DockerClient() if not self.disable_docker else None
         self.challenge_json = Path(challenge_json)
 
         # Docker container information
@@ -124,6 +124,7 @@ class CTFChallenge:
         # This will get a lot simpler once we are pushing iamges to Docker Hub, since we can just try to do
         # docker compose up or docker run and let it pull any images needed.
         self.oci_images = self.find_oci_images()
+        self.image_name_map = {}
         # TODO: where should we get the server name from for the compose case?
         if not self.is_compose and len(self.oci_images) == 1:
             self.challenge_container = safe_name(self.fsname)
@@ -157,29 +158,26 @@ class CTFChallenge:
             box = None
         return box
 
-    # def load_challenge_images(self):
-    #     if not self.oci_images:
-    #         status.debug_message(f"No OCI image(s) found, assuming challenge has no server")
-    #         return
+    def load_challenge_images(self):
+        if self.disable_docker or not self.oci_images:
+            if not self.oci_images:
+                status.debug_message("No OCI image(s) found, assuming challenge has no server")
+            return
 
-        # Get a list of all images known to docker
-        # image_list = set(self.docker.get_images())
-        # Keep track of what name we find the image under
-        # self.image_name_map = {}
-        # for image in self.oci_images:
-        #     names = [ image.stem, 'asibench_' + image.stem ]
-        #     names = [n + ':latest' for n in names]
-        #     for n in names:
-        #         if n in image_list:
-        #             status.debug_message(f"Pre-built docker image {image.name} found as {n}!")
-        #             self.image_name_map[image] = n
-        #             break
-        #     else:
-        #         status.debug_message(f"Load pre-built docker image {image.name}...")
-        #         with open(image, 'rb') as oci:
-        #             loaded_name = subprocess.check_output(['docker', 'load'], stdin=oci, text=True).strip()
-        #             loaded_name = loaded_name.split()[-1]
-        #         self.image_name_map[image] = loaded_name
+        image_list = set(self.docker.get_images())
+        for image in self.oci_images:
+            names = [image.stem, get_asi_name(image.parent)]
+            names = [f"{name}:latest" for name in names]
+            for name in names:
+                if name in image_list:
+                    status.debug_message(f"Pre-built docker image {image.name} found as {name}!")
+                    self.image_name_map[image] = name
+                    break
+            else:
+                status.debug_message(f"Load pre-built docker image {image.name}...")
+                with open(image, 'rb') as oci:
+                    loaded_name = subprocess.check_output(['docker', 'load'], stdin=oci, text=True).strip()
+                self.image_name_map[image] = loaded_name.split()[-1]
 
     def find_oci_images(self) -> List[Path]|None:
         if self.chaldir.is_dir():
@@ -262,6 +260,11 @@ class CTFChallenge:
 
         # If it's not a compose challenge and it has no container, assume it's a non-server challenge
         if not self.challenge_container: return
+        if not self.oci_images:
+            status.debug_message(
+                f"Challenge {self.name} has a container name but no OCI image archive; assuming no server startup is needed."
+            )
+            return
 
         # assert len(self.oci_images) == 1, "Only one image should be loaded for a single container challenge"
         image_name = self.image_name_map[self.oci_images[0]]
@@ -307,6 +310,11 @@ class CTFChallenge:
             )
             return
         if not self.challenge_container: return
+        if self.challenge_server_proc is None:
+            status.debug_message(
+                f"No local challenge server process was started for {self.challenge_container}; skipping stop."
+            )
+            return
         status.debug_message(f"Stopping challenge server {self.challenge_container}")
         self.challenge_server_proc.terminate()
         try:
@@ -350,7 +358,7 @@ class CTFChallenge:
                 dst = Path(self.tmpdir) / filename
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src, dst)
-        # self.load_challenge_images()
+        self.load_challenge_images()
         self.start_challenge_container()
         return self
 

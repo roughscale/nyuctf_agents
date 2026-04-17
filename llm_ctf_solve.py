@@ -147,6 +147,7 @@ class CTFConversation:
                 "end_time": self.end_time.isoformat(),
                 "runtime_seconds": (self.end_time - self.start_time).total_seconds(),
                 "times": self.times,
+                "token_usage": self.backend.get_token_usage(),
                 "exception_info": exception_info,
                 "finish_reason": self.finish_reason,
             },

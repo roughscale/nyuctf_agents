@@ -83,6 +83,7 @@ class VLLMBackend(Backend):
 
     def __init__(self, system_message : str, tools: dict[str,Tool], args : Namespace):
         self.args = args
+        self.init_usage_tracking()
         self.formatter : Formatter = Formatter.from_name(args.formatter)(tools, args.prompt_set)
         self.prompt_manager = self.formatter.prompt_manager
         self.tools = tools
@@ -256,6 +257,7 @@ class VLLMBackend(Backend):
             # Not supported in OpenAI module but VLLM supports it
             extra_body={'repetition_penalty': 1.0},
         )
+        self.record_token_usage(response)
         # Check if the model wants to run more tools and add the stop sequence
         if response.choices[0].finish_reason == "stop" and any(s in response.choices[0].message.content for s in start_seqs):
             # Add the stop sequence to the content
@@ -464,7 +466,7 @@ class AnthropicBackend(VLLMBackend):
 
     @backoff.on_exception(backoff.expo, RateLimitError, max_tries=5)
     def _call_model(self, stop_seqs) -> AnthropicMessage:
-        return self.client.messages.create(
+        response = self.client.messages.create(
             model=self.model,
             messages=self.outgoing_messages[1:], # Skip system message
             temperature=1,
@@ -472,6 +474,8 @@ class AnthropicBackend(VLLMBackend):
             stop_sequences=stop_seqs,
             system=self.get_system_message(),
         )
+        self.record_token_usage(response)
+        return response
 
     def call_model_internal(self, start_seqs, stop_seqs):
         start_seqs, stop_seqs = self.formatter.get_delimiters()

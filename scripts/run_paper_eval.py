@@ -70,6 +70,11 @@ def cleanup_container(container_name: str):
     subprocess.run(["docker", "rm", container_name], check=False, capture_output=True)
 
 
+def challenge_uses_remote_box(challenge_json: Path) -> bool:
+    challenge = json.loads(challenge_json.read_text())
+    return bool(challenge.get("box"))
+
+
 def build_parser():
     parser = argparse.ArgumentParser(
         description="Run the paper-era NYU CTF benchmark against either the original or packaged dataset layout."
@@ -105,6 +110,7 @@ def build_parser():
     )
     parser.add_argument("--dry-run", action="store_true", help="print commands without executing them")
     parser.add_argument("--debug", action="store_true", help="enable llm_ctf_solve.py debug logging")
+    parser.add_argument("--skip-remote-box", action="store_true", help="skip challenges that reference a remote box host")
     return parser
 
 
@@ -178,6 +184,9 @@ def main():
             challenge_name = row["Challenge"]
         if not challenge_json.is_file():
             failures.append((challenge_name, f"missing challenge.json at {challenge_json}"))
+            continue
+        if args.skip_remote_box and challenge_uses_remote_box(challenge_json):
+            print(f"[skip] {category}/{challenge_name}: remote box challenge")
             continue
 
         for attempt in range(1, args.repeats + 1):

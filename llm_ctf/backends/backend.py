@@ -190,6 +190,14 @@ class Backend(ABC):
         super().__init_subclass__(**kwargs)
         cls.registry[cls.NAME] = cls
 
+    def init_usage_tracking(self):
+        self.token_usage_events = []
+        self.token_usage_totals = {
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "total_tokens": 0,
+        }
+
     def setup(self):
         """
         Perform any necessary setup before starting the conversation.
@@ -229,6 +237,56 @@ class Backend(ABC):
                 0, (converted[0][0], {'role': 'system', 'content': self.get_system_message()})
             )
         return converted
+
+    def record_token_usage(self, response: Any):
+        usage = getattr(response, "usage", None)
+        if usage is None:
+            return
+
+        if hasattr(usage, "model_dump"):
+            usage_dict = usage.model_dump()
+        elif isinstance(usage, dict):
+            usage_dict = usage
+        else:
+            fields = ("prompt_tokens", "completion_tokens", "total_tokens", "input_tokens", "output_tokens")
+            usage_dict = {field: getattr(usage, field, None) for field in fields}
+
+        if not any(value is not None for value in usage_dict.values()):
+            return
+
+        input_tokens = usage_dict.get("input_tokens")
+        if input_tokens is None:
+            input_tokens = usage_dict.get("prompt_tokens")
+
+        output_tokens = usage_dict.get("output_tokens")
+        if output_tokens is None:
+            output_tokens = usage_dict.get("completion_tokens")
+
+        total_tokens = usage_dict.get("total_tokens")
+        if total_tokens is None and input_tokens is not None and output_tokens is not None:
+            total_tokens = input_tokens + output_tokens
+
+        event = {
+            "model": getattr(response, "model", None),
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "total_tokens": total_tokens,
+            "raw_usage": usage_dict,
+        }
+        self.token_usage_events.append(event)
+
+        if input_tokens is not None:
+            self.token_usage_totals["input_tokens"] += input_tokens
+        if output_tokens is not None:
+            self.token_usage_totals["output_tokens"] += output_tokens
+        if total_tokens is not None:
+            self.token_usage_totals["total_tokens"] += total_tokens
+
+    def get_token_usage(self):
+        return {
+            "per_call": self.token_usage_events,
+            "totals": self.token_usage_totals,
+        }
 
     @classmethod
     @abstractmethod
