@@ -35,13 +35,25 @@ def make_extra(obj, *fields):
     extra_fields = {}
     for field in fields:
         data = getattr(obj, field)
-        data = data.model_dump() if hasattr(data, 'model_dump') else data
+        data = serialize_for_logging(data)
         data_type = type(data).__name__
         extra_fields[field] = {'type': data_type, 'data': data}
     return {
         'type': type(obj).__name__,
         **extra_fields,
     }
+
+
+def serialize_for_logging(value):
+    if hasattr(value, "model_dump"):
+        return serialize_for_logging(value.model_dump())
+    if isinstance(value, list):
+        return [serialize_for_logging(item) for item in value]
+    if isinstance(value, tuple):
+        return [serialize_for_logging(item) for item in value]
+    if isinstance(value, dict):
+        return {key: serialize_for_logging(item) for key, item in value.items()}
+    return value
 
 @dataclass
 class UnparsedToolCalls:
@@ -197,6 +209,7 @@ class Backend(ABC):
             "output_tokens": 0,
             "total_tokens": 0,
         }
+        self.last_request_payload = None
 
     def setup(self):
         """
@@ -230,7 +243,7 @@ class Backend(ABC):
         """Get the converted messages in the log with timestamps."""
         converted = []
         for ts,m in self.messages.get_timestamped():
-            converted.append((ts, m.model_dump() if hasattr(m, 'model_dump') else m))
+            converted.append((ts, serialize_for_logging(m)))
         # Add the system message if the first message isn't a system message
         if converted[0][1]['role'] != 'system':
             converted.insert(
@@ -288,6 +301,9 @@ class Backend(ABC):
             "totals": self.token_usage_totals,
         }
 
+    def get_last_request_payload(self):
+        return self.last_request_payload
+
     @classmethod
     @abstractmethod
     def get_models(cls) -> List[str]:
@@ -320,6 +336,10 @@ class Backend(ABC):
     @abstractmethod
     def get_system_message(self):
         raise NotImplementedError
+
+
+class PromptRejectedError(Exception):
+    """Raised when an API rejects a prompt for safety/policy reasons."""
 
 class NotGiven:
     pass

@@ -423,16 +423,18 @@ class VLLMBackend(Backend):
         return self.system_message_content
 
 class AnthropicBackend(VLLMBackend):
-    NAME = 'anthropic'
+    NAME = 'anthropic_vllm'
     MODELS = [
         "claude-3-haiku-20240307",
         "claude-3-sonnet-20240229",
         "claude-3-opus-20240229",
+        "claude-sonnet-4-5-20250929",
     ]
     QUIRKS = {
         "claude-3-haiku-20240307": NO_QUIRKS,
         "claude-3-sonnet-20240229": NO_QUIRKS,
         "claude-3-opus-20240229": NO_QUIRKS,
+        "claude-sonnet-4-5-20250929": NO_QUIRKS,
     }
     API_KEY_PATH = "~/.config/anthropic/api_key"
 

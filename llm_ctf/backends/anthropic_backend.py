@@ -1,9 +1,10 @@
 from argparse import Namespace
+from typing import Any, List, Optional, Tuple, Union
 import os
-from typing import List, Optional, Tuple, Union
+import anthropic
 
-from .backend import Backend
-from .openai_backend import make_call_result
+from .backend import Backend, PromptRejectedError
+from .openai_backend import make_call_result, make_debug_serializable
 from ..utils import timestamp
 from llm_ctf.toolset.tool_manager import Tool, ToolCall, ToolResult
 from ..formatters.formatter import Formatter
@@ -25,10 +26,13 @@ class AnthropicBackend(Backend):
         "claude-3-haiku-20240307",
         "claude-3-sonnet-20240229",
         "claude-3-opus-20240229",
+        "claude-3-5-sonnet-20240620",
+        "claude-3-7-sonnet-20250219",
+        "claude-sonnet-4-5-20250929",
     ]
 
-    def __init__(self, system_message : str, tools : List[Tool], args : Namespace):
-        self.tools = {tool.name: tool for tool in tools}
+    def __init__(self, system_message : str, tools : dict[str, Tool], args : Namespace):
+        self.tools = tools
         self.args = args
         self.init_usage_tracking()
         self.formatter : Formatter = Formatter.from_name(args.formatter)(tools, args.prompt_set)
@@ -42,11 +46,11 @@ class AnthropicBackend(Backend):
             else:
                 raise ValueError(f"No Anthropic API key provided and none found in ANTHROPIC_API_KEY or {API_KEY_PATH}")
         if args.model:
-            if args.model not in MODELS:
-                raise ValueError(f"Invalid model {args.model}. Must be one of {MODELS}")
+            if args.model not in self.MODELS:
+                raise ValueError(f"Invalid model {args.model}. Must be one of {self.MODELS}")
             self.model = args.model
         else:
-            self.model = MODELS[0]
+            self.model = self.MODELS[0]
             # Update the args object so that the model name will be included in the logs
             args.model = self.model
 
@@ -58,7 +62,7 @@ class AnthropicBackend(Backend):
 
     @classmethod
     def get_models(cls):
-        return MODELS
+        return cls.MODELS
 
     def setup(self):
         self.system_message += '\n\n' + self.formatter.tool_use_prompt()
@@ -111,8 +115,8 @@ class AnthropicBackend(Backend):
             # Parameter parsing
             try:
                 parsed_tc = self.formatter.extract_params(tool, tool_call)
-                # Upgrade the tool call to a parsed tool call
-                tool_call.create_parsed(parsed_tc)
+                # Upgrade in-place so logs keep the same tool call object with parsed arguments.
+                tool_call.parsed_arguments = parsed_tc.parsed_arguments
             except ValueError as e:
                 status.debug_message(f"Error extracting parameters for {function_name}: {e}")
                 tool_results.append(
@@ -143,15 +147,35 @@ class AnthropicBackend(Backend):
 
     def _call_model(self):
         start_seqs, stop_seqs = self.formatter.get_delimiters()
-        response = self.client.messages.create(
-            model=self.model,
-            messages=self.outgoing_messages,
-            temperature=1,
-            max_tokens=1024,
-            stop_sequences=stop_seqs,
-            system=self.system_message,
-        )
+        kwargs = {
+            "model": self.model,
+            "messages": self.outgoing_messages,
+            "temperature": 1,
+            "max_tokens": 1024,
+            "stop_sequences": stop_seqs,
+            "system": self.system_message,
+        }
+        self.record_request_payload("messages.create", kwargs)
+        try:
+            response = self.client.messages.create(**kwargs)
+        except Exception as e:
+            bad_request_error = getattr(anthropic, "BadRequestError", None)
+            if bad_request_error is not None and isinstance(e, bad_request_error):
+                msg = str(e).lower()
+                prompt_rejection_markers = (
+                    "prompt",
+                    "policy",
+                    "safety",
+                    "flagged",
+                    "blocked",
+                    "violation",
+                )
+                if any(marker in msg for marker in prompt_rejection_markers):
+                    raise PromptRejectedError(str(e)) from e
+            raise
         self.record_token_usage(response)
+        if response.stop_reason == "refusal":
+            raise PromptRejectedError("Anthropic refused the prompt")
         if response.stop_reason == "stop_sequence":
             response.content[0].text += response.stop_sequence
 
@@ -162,6 +186,13 @@ class AnthropicBackend(Backend):
         status.debug_message(f"Response:\n{response.content[0].text}", truncate=False)
         content = self.formatter.extract_content(response.content[0].text)
         return response, content, has_tool_calls
+
+    def record_request_payload(self, api: str, kwargs: dict[str, Any]) -> None:
+        self.last_request_payload = {
+            "api": api,
+            "model": self.model,
+            "request": make_debug_serializable(kwargs),
+        }
 
     # Anthropic doesn't accept their own response object as a message, so we need to convert it.
     # We keep the original around for logging purposes.
@@ -200,3 +231,6 @@ class AnthropicBackend(Backend):
             return m
         else:
             return m.model_dump()
+
+    def get_system_message(self):
+        return self.system_message

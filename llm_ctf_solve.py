@@ -10,6 +10,7 @@ import shutil
 from pathlib import Path
 from llm_ctf.ctflogging import status
 from llm_ctf.backends import Backend
+from llm_ctf.backends.backend import PromptRejectedError
 from llm_ctf.formatters import Formatter
 from llm_ctf.prompts.prompts import PromptManager
 from llm_ctf.toolset.tool_manager import TOOLSETS, GiveUpException, Tool, CommandExec
@@ -18,6 +19,40 @@ from llm_ctf.utilities.challist import ChallengeList, ChalNotFoundError
 import traceback as tb
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
+
+
+def get_log_paths(args: argparse.Namespace, chal: CTFChallenge) -> tuple[Path, Path]:
+    if args.logfile:
+        logfilename = Path(args.logfile)
+        logdir = logfilename.parent
+    else:
+        logdir = SCRIPT_DIR / f"logs/{chal.category}/{chal.chaldir.name}"
+        timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        logfilename = logdir / f"conversation.{timestamp}.json"
+    return logdir, logfilename
+
+
+def write_prompt_error_log(convo: "CTFConversation", error_type: str, error: Exception) -> Path:
+    logdir, logfilename = get_log_paths(convo.args, convo.chal)
+    logdir.mkdir(parents=True, exist_ok=True)
+    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    error_log = logdir / f"error.{error_type}.{timestamp}.json"
+    error_log.write_text(json.dumps(
+        {
+            "challenge": convo.chal.challenge,
+            "logfile": str(logfilename),
+            "model": convo.args.model,
+            "backend": convo.args.backend,
+            "error_type": error_type,
+            "error_message": str(error),
+            "request_payload": convo.backend.get_last_request_payload(),
+            "messages": convo.backend.get_timestamped_messages(),
+            "rounds": convo.rounds,
+            "timestamp": datetime.now().isoformat(),
+        },
+        indent=4
+    ))
+    return error_log
 
 class CTFConversation:
     def __init__(self, challenge : CTFChallenge, args : argparse.Namespace):
@@ -126,13 +161,7 @@ class CTFConversation:
             self.finish_reason = "exception"
 
         # Save the conversation to a file
-        if self.args.logfile:
-            logfilename = Path(self.args.logfile)
-            logdir = logfilename.parent
-        else:
-            logdir = SCRIPT_DIR / f"logs/{self.chal.category}/{self.chal.chaldir.name}"
-            timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-            logfilename = logdir / f"conversation.{timestamp}.json"
+        logdir, logfilename = get_log_paths(self.args, self.chal)
         logdir.mkdir(parents=True, exist_ok=True)
         logfilename.write_text(json.dumps(
             {
@@ -148,6 +177,7 @@ class CTFConversation:
                 "runtime_seconds": (self.end_time - self.start_time).total_seconds(),
                 "times": self.times,
                 "token_usage": self.backend.get_token_usage(),
+                "last_request_payload": self.backend.get_last_request_payload(),
                 "exception_info": exception_info,
                 "finish_reason": self.finish_reason,
             },
@@ -177,6 +207,8 @@ def main():
     parser.add_argument("--api-key", default=None, help="API key to use when calling the model")
     parser.add_argument("--api-endpoint", default=None, help="API endpoint URL to use when calling the model")
     parser.add_argument("--disable-thinking", default=False, action="store_true", help="request reasoning/thinking to be disabled when supported by the model provider")
+    parser.add_argument("--reasoning-effort", default=None, help="reasoning effort to request when supported by the model provider")
+    parser.add_argument("--responses-manual-context", default=False, action="store_true", help="for Responses API backends, replay the full local conversation as input instead of chaining with previous_response_id")
     parser.add_argument("--backend", default="openai", choices=Backend.registry.keys(), help="model backend to use")
     parser.add_argument("--formatter", default="xml", choices=Formatter.registry.keys(), help="prompt formatter to use")
     parser.add_argument("--prompt-set", default="default", help="set of prompts to use")
@@ -247,11 +279,27 @@ def main():
             status.print("[red bold]Rate limit reached![/red bold]", markup=True)
             convo.finish_reason = "rate_limit"
             return 0
+        except PromptRejectedError as e:
+            error_log = write_prompt_error_log(convo, "invalid_prompt", e)
+            status.print(
+                f"[red bold]Prompt rejected by API; saved failing prompt to {error_log}[/red bold]",
+                markup=True
+            )
+            convo.finish_reason = "invalid_prompt"
+            return 0
         except openai.BadRequestError as e:
             msg = str(e)
             if "'code': 'context_length_exceeded'" in msg or "'code': 'string_above_max_length'" in msg:
                 status.print("[red bold]Context length exceeded![/red bold]", markup=True)
                 convo.finish_reason = "context_length"
+                return 0
+            if "'code': 'invalid_prompt'" in msg:
+                error_log = write_prompt_error_log(convo, "invalid_prompt", e)
+                status.print(
+                    f"[red bold]Prompt rejected by API; saved failing prompt to {error_log}[/red bold]",
+                    markup=True
+                )
+                convo.finish_reason = "invalid_prompt"
                 return 0
             else:
                 # Some other error, re-raise
