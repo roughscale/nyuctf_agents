@@ -10,6 +10,8 @@ BACKEND="${BACKEND:-openai}"
 API_ENDPOINT="${API_ENDPOINT:-}"
 API_KEY="${API_KEY:-}"
 DISABLE_THINKING="${DISABLE_THINKING:-0}"
+REASONING_EFFORT="${REASONING_EFFORT:-}"
+RESPONSES_MANUAL_CONTEXT="${RESPONSES_MANUAL_CONTEXT:-0}"
 REPEATS="${REPEATS:-1}"
 LIMIT="${LIMIT:-}"
 MAX_ROUNDS="${MAX_ROUNDS:-30}"
@@ -33,6 +35,7 @@ Usage: $(basename "$0") [--model MODEL] [--backend BACKEND]
                         [--dataset-root PATH] [--limit N] [--repeats N]
                         [--max-rounds N] [--logs-root PATH]
                         [--api-endpoint URL] [--api-key KEY]
+                        [--responses-manual-context]
                         [--venv PATH] [--python PYTHON]
                         [--skip-build] [--skip-remote-box] [--dry-run] [--no-debug]
 
@@ -40,6 +43,8 @@ Environment overrides:
   OPENAI_API_KEY / ANTHROPIC_API_KEY  API key for hosted providers
   API_ENDPOINT / API_KEY              custom endpoint settings
   DISABLE_THINKING                    set to 1 to request no reasoning/thinking
+  REASONING_EFFORT                    reasoning effort for supported models (e.g. minimal)
+  RESPONSES_MANUAL_CONTEXT            set to 1 to replay full local conversation state for Responses API requests
   SKIP_REMOTE_BOX                     set to 1 to skip challenges with a remote box
   DEBUG                               set to 0 to disable debug logging
   DRY_RUN                             set to 1 to print commands without executing them
@@ -53,6 +58,7 @@ Examples:
   $(basename "$0") --challenge iBad --challenge Collision-Course --skip-build
   BACKEND=openai MODEL=qwen3:8b API_ENDPOINT=http://localhost:11434/v1 API_KEY=ollama DISABLE_THINKING=1 \\
     $(basename "$0") --category forensics --skip-build --skip-remote-box
+  $(basename "$0") --model gpt-5-2025-08-07 --responses-manual-context --challenge collusion --skip-build
 EOF
 }
 
@@ -206,6 +212,14 @@ run_benchmark() {
     cmd+=(--disable-thinking)
   fi
 
+  if [[ -n "$REASONING_EFFORT" ]]; then
+    cmd+=(--reasoning-effort "$REASONING_EFFORT")
+  fi
+
+  if [[ "$RESPONSES_MANUAL_CONTEXT" == "1" ]]; then
+    cmd+=(--responses-manual-context)
+  fi
+
   if [[ "$SKIP_REMOTE_BOX" == "1" ]]; then
     cmd+=(--skip-remote-box)
   fi
@@ -273,6 +287,10 @@ while [[ $# -gt 0 ]]; do
     --api-key)
       API_KEY="$2"
       shift 2
+      ;;
+    --responses-manual-context)
+      RESPONSES_MANUAL_CONTEXT=1
+      shift
       ;;
     --venv)
       VENV_DIR="$2"

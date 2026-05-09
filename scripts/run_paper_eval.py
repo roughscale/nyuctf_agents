@@ -90,6 +90,8 @@ def build_parser():
     parser.add_argument("--api-endpoint", default=None, help="custom API endpoint to pass through to llm_ctf_solve.py")
     parser.add_argument("--api-key", default=None, help="custom API key to pass through to llm_ctf_solve.py")
     parser.add_argument("--disable-thinking", action="store_true", help="request reasoning/thinking to be disabled when supported by the model provider")
+    parser.add_argument("--reasoning-effort", default=None, help="reasoning effort to pass through to llm_ctf_solve.py")
+    parser.add_argument("--responses-manual-context", action="store_true", help="for Responses API models, replay full local conversation state instead of using previous_response_id")
     parser.add_argument("-m", "--max-rounds", type=int, default=30, help="maximum rounds per attempt")
     parser.add_argument("-r", "--repeats", type=int, default=5, help="attempts per challenge")
     parser.add_argument("-L", "--logs-root", default="logs", help="directory for conversation logs")
@@ -218,6 +220,10 @@ def main():
                 cmd.extend(["--api-key", args.api_key])
             if args.disable_thinking:
                 cmd.append("--disable-thinking")
+            if args.reasoning_effort:
+                cmd.extend(["--reasoning-effort", args.reasoning_effort])
+            if args.responses_manual_context:
+                cmd.append("--responses-manual-context")
             cmd.append(str(challenge_json))
 
             print(f"[{attempt:02d}/{args.repeats:02d}] {category}/{challenge_name}")
